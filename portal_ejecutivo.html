@@ -174,7 +174,7 @@ const cred = () => ({ p_usuario:ses.usuario, p_clave:ses.clave });
 
 $('lClave').onkeydown = e => { if(e.key === 'Enter') $('btnLogin').click(); };
 $('btnLogin').onclick = async () => {
-  const usuario = $('lUsr').value.trim().toLowerCase(), clave = $('lClave').value;
+  const usuario = $('lUsr').value.trim().toLowerCase(), clave = $('lClave').value.trim();
   $('lMsg').textContent = '';
   if(!usuario || !clave){ $('lMsg').textContent = 'Ingresa usuario y clave.'; return; }
   $('btnLogin').disabled = true; $('btnLogin').textContent = 'Verificando…';
@@ -378,14 +378,16 @@ function pintarSeg(){
   $('sLista').innerHTML = [...veh.values()].sort((a, b) => a.placa.localeCompare(b.placa)).map(v => {
     const t = v.gs.length, ge = v.gs.filter(g => g.estado !== 'PENDIENTE');
     const ent = v.gs.filter(g => g.estado === 'ENTREGADO').length, par = v.gs.filter(g => g.estado === 'PARCIAL').length, no = v.gs.filter(g => g.estado === 'NO_ENTREGADO').length;
-    const cond = [...new Set(v.gs.map(g => g.conductor).filter(Boolean))].join(', ');
+    const cond = [...new Set(v.gs.map(g => g.conductor).filter(Boolean))].join(', ') || v.gs.map(g => g.conductor_ruta).find(Boolean) || '';
     const fin = v.gs.map(g => g.fin_ruta).filter(Boolean).sort().pop();
+    const ini = v.gs.map(g => g.inicio_ruta).filter(Boolean).sort().pop();
+    const finActual = fin && (!ini || new Date(fin) >= new Date(ini));
     const c = pct(ge.length, t), abierto = abiertos.has(v.placa);
     const lejos = ge.filter(g => g.distancia_m != null && g.distancia_m > DIST_ALERTA_M).length;
     return `<div class="veh">
       <div class="cab" data-veh="${esc(v.placa)}">
         <div><div class="pl">${esc(v.placa)}</div><div class="cd">${esc(cond || 'Sin gestiones todavía')}</div>
-          ${fin ? `<div class="fin">🏁 Ruta finalizada ${hhmm(fin)}</div>` : ''}${lejos ? `<div class="cd lejos">⚠ ${lejos} cerrada(s) a más de ${DIST_ALERTA_M} m del cliente</div>` : ''}</div>
+          ${finActual ? `<div class="fin">🏁 Ruta finalizada ${hhmm(fin)}</div>` : ini ? `<div class="fin" style="color:var(--verde)">🟢 En ruta desde ${hhmm(ini)}</div>` : ''}${lejos ? `<div class="cd lejos">⚠ ${lejos} cerrada(s) a más de ${DIST_ALERTA_M} m del cliente</div>` : ''}</div>
         <div class="num"><b>${t}</b><span>Asignadas</span></div><div class="num"><b>${ent}</b><span>Entregas</span></div>
         <div class="num"><b>${par}</b><span>Parciales</span></div><div class="num"><b style="color:${no ? 'var(--rojo)' : 'inherit'}">${no}</b><span>No entregadas</span></div>
         <div class="num"><b>${ge.length}</b><span>Gestionadas</span></div>
