@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>INLOG · Torre de Control</title>
+<style>
+  :root{--azul:#0b5cab;--fondo:#f3f6fa;--tarjeta:#fff;--texto:#1b2430;--suave:#5b6878;--borde:#dde3ea;--rojo:#c62828}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fondo);color:var(--texto);min-height:100vh}
+  header{display:flex;align-items:center;gap:14px;padding:12px 20px;background:var(--azul);color:#fff;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0} header h1 small{display:block;font-size:12px;opacity:.85;font-weight:500}
+  header .usr{margin-left:auto;font-size:13px;display:flex;gap:12px;align-items:center} header .usr a{color:#fff}
+  main{max-width:1000px;margin:0 auto;padding:20px}
+  .card{background:var(--tarjeta);border:1px solid var(--borde);border-radius:14px;padding:20px}
+  .login{max-width:390px;margin:50px auto}
+  .login h2{margin:0 0 4px;color:var(--azul);font-size:20px}
+  .nota{font-size:13px;color:var(--suave);margin:0 0 12px;line-height:1.45}
+  label{display:block;font-size:12px;color:var(--suave);margin-top:10px}
+  input{display:block;width:100%;margin-top:4px;padding:11px;border:1px solid var(--borde);border-radius:9px;font-size:15px}
+  button{width:100%;margin-top:14px;padding:12px;border:0;border-radius:10px;background:var(--azul);color:#fff;font-weight:600;font-size:15px;cursor:pointer}
+  button:disabled{opacity:.6}
+  .err{color:var(--rojo);font-size:13px;min-height:16px;margin-top:8px}
+  .oculto{display:none!important}
+  .hola{font-size:20px;font-weight:700;margin:6px 0 2px} .rol{font-size:13px;color:var(--suave);margin-bottom:18px}
+  .apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+  .app{display:flex;flex-direction:column;gap:6px;background:var(--tarjeta);border:1px solid var(--borde);border-radius:14px;padding:18px;text-decoration:none;color:inherit;transition:box-shadow .15s,border-color .15s}
+  .app:hover{border-color:#9dc8f7;box-shadow:0 6px 18px rgba(11,92,171,.12)}
+  .app .ic{font-size:30px;line-height:1} .app b{font-size:16px} .app span{font-size:13px;color:var(--suave);line-height:1.45}
+  .app em{font-style:normal;margin-top:auto;padding-top:8px;color:var(--azul);font-weight:600;font-size:14px}
+  .vacio{padding:20px;text-align:center;color:var(--suave)}
+</style>
+</head>
+<body>
+<header>
+  <h1>INLOG · Torre de Control<small>Inicio de aplicativos</small></h1>
+  <div class="usr oculto" id="hUsr"><span id="hNom"></span><a href="#" id="btnSalir">Salir</a></div>
+</header>
+<main>
+  <section class="card login" id="vLogin">
+    <h2>Ingreso</h2>
+    <p class="nota">Usa el usuario y la clave que te entregó Torre de Control.</p>
+    <label>Usuario<input id="lUsr" autocomplete="username"></label>
+    <label>Clave<input id="lClave" type="password" autocomplete="current-password"></label>
+    <div class="err" id="lMsg"></div>
+    <button id="btnLogin">Ingresar</button>
+  </section>
+
+  <section id="vApps" class="oculto">
+    <div class="hola" id="hola"></div>
+    <div class="rol" id="rolTxt"></div>
+    <div class="apps" id="apps"></div>
+  </section>
+</main>
+<script>
+/* ====== CONFIGURACIÓN ====== */
+const SUPABASE_URL = 'https://cnzldoetdehaflihrswi.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNuemxkb2V0ZGVoYWZsaWhyc3dpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAwNjIwNDIsImV4cCI6MjA5NTYzODA0Mn0.FltL4aNuTr0vAJcHtROeY5QyBB3WRb8UjHwGyFD-B5E';
+// Aplicativos (deben estar en la misma carpeta / repositorio que este archivo)
+const APPS = {
+  consola: { ic:'🗺️', nombre:'EXPLORADOR MP · Control de Reportes', desc:'Conductores en ruta, reportes, novedades, llamadas y administración.', url:'EXPLORADOR_MP_Control_de_Reportes.html' },
+  panel:   { ic:'📊', nombre:'Panel de Indicadores', desc:'KPI de entregas de todas las cuentas, ejecutivos y conductores. Excel mensual.', url:'panel_indicadores.html' },
+  portal:  { ic:'📦', nombre:'Portal del Ejecutivo', desc:'Cargar rutas, seguimiento de tus camiones y reporte para el cliente.', url:'portal_ejecutivo.html' }
+};
+const APPS_POR_ROL = { ADMINISTRADOR:['consola','panel'], SUPERVISOR:['consola','panel'], MONITORISTA:['consola','panel'], CONSULTA:['panel'] };
+const ROLES = { ADMINISTRADOR:'Administrador', SUPERVISOR:'Supervisor', MONITORISTA:'Monitorista', CONSULTA:'Solo consulta' };
+/* =========================== */
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ss = { get(k){ try{ return JSON.parse(sessionStorage.getItem(k) || 'null'); }catch(e){ return null; } },
+             set(k, v){ try{ sessionStorage.setItem(k, JSON.stringify(v)); }catch(e){} },
+             del(k){ try{ sessionStorage.removeItem(k); }catch(e){} } };
+async function rpc(fn, body){
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method:'POST', headers:{ apikey:SUPABASE_KEY, Authorization:`Bearer ${SUPABASE_KEY}`, 'Content-Type':'application/json' }, body:JSON.stringify(body)
+  });
+  const t = await r.text();
+  if(!r.ok){ let m = t; try{ const j = JSON.parse(t); m = j.message || t; }catch(e){} const e = new Error(m); e.rechazo = true; throw e; }
+  return t ? JSON.parse(t) : null;
+}
+
+$('lClave').onkeydown = e => { if(e.key === 'Enter') $('btnLogin').click(); };
+$('btnLogin').onclick = async () => {
+  const usuario = $('lUsr').value.trim().toLowerCase(), clave = $('lClave').value.trim();
+  $('lMsg').textContent = '';
+  if(!usuario || !clave){ $('lMsg').textContent = 'Ingresa usuario y clave.'; return; }
+  $('btnLogin').disabled = true; $('btnLogin').textContent = 'Verificando…';
+  // Una misma persona puede ser usuario de Torre y ejecutivo: se prueban ambos
+  const [u, e] = await Promise.allSettled([
+    rpc('tc_usr_login', { p_usuario:usuario, p_clave:clave }),
+    rpc('tc_eje_login', { p_usuario:usuario, p_clave:clave })
+  ]);
+  ss.del('tc_kpi_ses'); ss.del('tc_eje_ses');
+  if(u.status === 'fulfilled') ss.set('tc_kpi_ses', { usuario, clave, nombre:u.value.nombre, rol:u.value.rol });
+  if(e.status === 'fulfilled') ss.set('tc_eje_ses', { usuario, clave, nombre:e.value.nombre, cuentas:e.value.cuentas || [] });
+  if(u.status === 'fulfilled' || e.status === 'fulfilled') mostrarApps();
+  else {
+    const m = String((u.reason || {}).message || '');
+    $('lMsg').textContent = /incorrect/i.test(m) || (u.reason || {}).rechazo ? 'Usuario o clave incorrectos.' : 'No se pudo conectar. Revisa tu internet.';
+  }
+  $('btnLogin').disabled = false; $('btnLogin').textContent = 'Ingresar';
+};
+$('btnSalir').onclick = ev => { ev.preventDefault(); ss.del('tc_kpi_ses'); ss.del('tc_eje_ses'); location.reload(); };
+
+function mostrarApps(){
+  const usr = ss.get('tc_kpi_ses'), eje = ss.get('tc_eje_ses');
+  if(!usr && !eje) return;
+  const nombre = (usr || eje).nombre, lista = [...(usr ? APPS_POR_ROL[usr.rol] || [] : []), ...(eje ? ['portal'] : [])];
+  $('vLogin').classList.add('oculto'); $('vApps').classList.remove('oculto'); $('hUsr').classList.remove('oculto');
+  $('hNom').textContent = nombre;
+  $('hola').textContent = `Hola, ${nombre.split(' ')[0]}`;
+  $('rolTxt').textContent = [usr ? ROLES[usr.rol] || usr.rol : '', eje ? 'Ejecutivo de cuenta' : ''].filter(Boolean).join(' · ');
+  $('apps').innerHTML = lista.length ? lista.map(k => { const a = APPS[k]; return `<a class="app" href="${a.url}">
+      <div class="ic">${a.ic}</div><b>${esc(a.nombre)}</b><span>${esc(a.desc)}</span><em>Abrir →</em></a>`; }).join('')
+    : '<div class="card vacio">Tu usuario no tiene aplicativos asignados. Comunícate con Torre de Control.</div>';
+}
+mostrarApps();
+</script>
+</body>
+</html>

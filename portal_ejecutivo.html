@@ -64,7 +64,7 @@
 <body>
 <header>
   <h1>Portal del Ejecutivo<small>INLOG · Torre de Control · Rutas y entregas</small></h1>
-  <div class="usr oculto" id="hUsr"><span id="hNom"></span><a href="#" id="btnSalir">Salir</a></div>
+  <div class="usr oculto" id="hUsr"><span id="hNom"></span><a href="inicio.html">⌂ Inicio</a><a href="#" id="btnSalir">Salir</a></div>
 </header>
 <main>
   <section class="card login" id="vLogin">
@@ -186,7 +186,7 @@ $('btnLogin').onclick = async () => {
   }catch(err){ $('lMsg').textContent = /incorrect/i.test(err.message) ? 'Usuario o clave incorrectos.' : 'No se pudo conectar: ' + err.message.slice(0, 100); }
   $('btnLogin').disabled = false; $('btnLogin').textContent = 'Ingresar';
 };
-$('btnSalir').onclick = e => { e.preventDefault(); ses = null; try{ sessionStorage.removeItem('tc_eje_ses'); }catch(x){} location.reload(); };
+$('btnSalir').onclick = e => { e.preventDefault(); ses = null; try{ sessionStorage.removeItem('tc_eje_ses'); sessionStorage.removeItem('tc_kpi_ses'); }catch(x){} location.href = 'inicio.html'; };
 
 function entrar(){
   $('vLogin').classList.add('oculto'); $('vApp').classList.remove('oculto'); $('hUsr').classList.remove('oculto');
