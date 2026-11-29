@@ -679,20 +679,23 @@ $('gEnviar').onclick = async () => {
   store.set('tc_paradas', paradas);
   $('mGest').classList.add('oculto');
   pintarParadas();
+  delete rechazosGest[item.guia_id];
   const ok = await vaciarColaGest();
-  toast(ok ? `✅ ${EST_TXT[item.estado]} registrado` + (p ? '' : ' (sin ubicación)') : '📶 Sin datos: se enviará al recuperar señal', 3500);
+  if(rechazosGest[item.guia_id]) return;                       // ya se mostró el motivo del rechazo
+  if(ok && !item.sinFoto) toast(`✅ ${EST_TXT[item.estado]} registrado` + (p ? '' : ' (sin ubicación)'), 3500);
+  else if(!ok) toast('📶 Sin datos: se enviará al recuperar señal', 3500);
 };
 
 async function subirFoto(c){
   const blob = await (await fetch(c.foto)).blob();
   const ruta = `${c.placa}/${c.fecha}/${String(c.guia).replace(/[^A-Za-z0-9_-]/g, '_')}_${Date.parse(c.ts)}.jpg`;
   const r = await fetch(`${SUPABASE_URL}/storage/v1/object/pod/${ruta}`, {
-    method:'POST', headers:{ apikey:SUPABASE_KEY, Authorization:`Bearer ${SUPABASE_KEY}`, 'Content-Type':'image/jpeg', 'x-upsert':'true' }, body:blob
+    method:'POST', headers:{ apikey:SUPABASE_KEY, Authorization:`Bearer ${SUPABASE_KEY}`, 'Content-Type':'image/jpeg' }, body:blob
   });
   if(!r.ok){ const e = new Error('Foto rechazada: ' + (await r.text()).slice(0, 80)); e.rechazo = true; throw e; }
   return `${SUPABASE_URL}/storage/v1/object/public/pod/${ruta}`;
 }
-let enviandoGest = false;
+let enviandoGest = false, rechazosGest = {};
 async function vaciarColaGest(){
   if(enviandoGest || !colaGest.length || !sesion) return !colaGest.length;
   enviandoGest = true;
@@ -700,16 +703,22 @@ async function vaciarColaGest(){
     while(colaGest.length){
       const c = colaGest[0];
       try{
-        if(c.foto && !c.foto_url){ c.foto_url = await subirFoto(c); c.foto = null; store.set('tc_cola_gest', colaGest); }
+        if(c.foto && !c.foto_url){
+          try{ c.foto_url = await subirFoto(c); }
+          catch(ef){ if(!ef.rechazo) throw ef; c.sinFoto = ef.message; }   // si la foto es rechazada, la entrega se guarda igual sin foto
+          c.foto = null; store.set('tc_cola_gest', colaGest);
+        }
         await rpc('tc_cond_gestionar', { p_codigo:sesion.codigo, p_pin:sesion.pin, p_guia_id:c.guia_id, p_estado:c.estado,
           p_subestado:c.subestado, p_comentario:c.comentario, p_lat:c.lat, p_lng:c.lng, p_precision:c.precision,
           p_foto_url:c.foto_url, p_registrado_en:c.ts });
         colaGest.shift();
+        if(c.sinFoto) toast('⚠️ Guía ' + c.guia + ' registrada SIN foto: ' + c.sinFoto.slice(0, 70), 7000);
       }catch(e){
         if(!e.rechazo) throw e;                                   // sin señal: se reintenta luego
         colaGest.shift();                                         // la base la rechazó: no bloquea a las demás
         const pp = paradas.find(x => x.id === c.guia_id); if(pp){ pp.estado = 'PENDIENTE'; pp.subestado = null; }
-        toast('❌ Guía ' + c.guia + ' no registrada: ' + e.message.slice(0, 80), 7000);
+        rechazosGest[c.guia_id] = e.message;
+        toast('❌ Guía ' + c.guia + ' NO registrada: ' + e.message.slice(0, 80), 8000);
       }
     }
   }catch(e){ /* sin conexión */ }
