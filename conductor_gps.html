@@ -62,6 +62,7 @@
   textarea{width:100%;font-size:17px;padding:12px;border:1px solid var(--borde);border-radius:10px;min-height:100px;font-family:inherit}
   .fila2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .pendEnvio{font-size:13px;color:var(--ambar);text-align:center;margin-top:8px}
+  .autoInfo{font-size:13px;color:#0b5cab;text-align:center;margin-top:8px;font-weight:600}
   /* Alertas de otros conductores */
   .alertas{border:2px solid #efb1b1;background:#fdf0f0}
   .alertas .tit{color:var(--rojo)}
@@ -125,6 +126,7 @@
       </div>
       <button class="btnGrande" id="btnReporte">📍 Reportarme ahora</button>
       <div class="pendEnvio oculto" id="pendEnvio"></div>
+      <div class="autoInfo" id="autoInfo">🛰️ Seguimiento automático cada 5 min · mantén esta pantalla abierta</div>
 
       <div class="card" style="margin-top:14px">
         <div class="tit">Otros reportes</div>
@@ -405,7 +407,7 @@ async function enviarEvento(tipo, nota, placaNueva){
   historial.unshift({ tipo, nota, ts, ok:false });
   historial = historial.slice(0, 40);
   store.set('gps_cola_ev', colaEv); store.set('gps_hist_ev', historial); store.set('gps_ruta', ruta);
-  pintarRuta(); pintarHist();
+  pintarRuta(); pintarHist(); pintarAuto();
   const ok = await vaciarColaEv();
   const hEste = historial.find(x => x.ts === ts);
   if(hEste && hEste.error){ toast('❌ No registrado: ' + hEste.error.slice(0, 90), 7000); botones.forEach(b => b.disabled = false); return; }
@@ -413,6 +415,45 @@ async function enviarEvento(tipo, nota, placaNueva){
   toast(ok ? `${EVENTOS[tipo].ico} ${EVENTOS[tipo].txt} enviado` + (p ? '' : ' (sin ubicación)') : '📶 Sin datos: se enviará al recuperar señal', 3500);
   botones.forEach(b => b.disabled = false);
 }
+
+/* ---------- SEGUIMIENTO AUTOMÁTICO (cada 5 min con la app abierta) ---------- */
+// Envía un Reporte de control con nota "Automático" 5 min después del último reporte.
+// Solo funciona con la pantalla encendida y la app al frente: se mantiene la pantalla activa (Wake Lock).
+const AUTO_MIN = 5;
+let autoEnviando = false, wakeLock = null;
+async function mantenerPantalla(){
+  if(!ruta || document.visibilityState !== 'visible' || wakeLock || !('wakeLock' in navigator)) return;
+  try{ wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }catch(e){ wakeLock = null; }
+}
+function soltarPantalla(){ if(wakeLock){ try{ wakeLock.release(); }catch(e){} wakeLock = null; } }
+async function reporteAutomatico(){
+  if(!sesion || !ruta || autoEnviando || document.visibilityState !== 'visible') return;
+  if(Date.now() - new Date(ruta.ultimo).getTime() < AUTO_MIN * 60000) return;
+  autoEnviando = true;
+  try{
+    const p = await posicionActual();
+    if(!ruta) return;
+    const ts = new Date().toISOString();
+    colaEv.push({
+      p_codigo:sesion.codigo, p_pin:sesion.pin, p_tipo:'REPORTE', p_nota:'Automático',
+      p_lat: p ? p.coords.latitude : null, p_lng: p ? p.coords.longitude : null,
+      p_precision: p && p.coords.accuracy != null ? Math.round(p.coords.accuracy) : null,
+      p_registrado_en: ts, p_placa: ruta.placa || null
+    });
+    ruta.ultimo = ts;
+    store.set('gps_cola_ev', colaEv); store.set('gps_ruta', ruta);
+    pintarRuta();
+    await vaciarColaEv();
+  } finally { autoEnviando = false; }
+}
+function pintarAuto(){
+  if(!ruta){ soltarPantalla(); return; }
+  mantenerPantalla();
+  const prox = new Date(new Date(ruta.ultimo).getTime() + AUTO_MIN * 60000);
+  $('autoInfo').textContent = `🛰️ Seguimiento automático cada ${AUTO_MIN} min · próximo ${hhmm(prox < new Date() ? new Date() : prox)} · mantén esta pantalla abierta`;
+}
+setInterval(() => { reporteAutomatico(); pintarAuto(); }, 30000);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible'){ reporteAutomatico(); pintarAuto(); } });
 
 let enviandoEv = false;
 async function vaciarColaEv(){
@@ -535,6 +576,7 @@ setInterval(() => { $('hora').textContent = hhmm(new Date()); if(sesion) pintarR
 $('hora').textContent = hhmm(new Date());
 
 if(sesion) mostrarPanel();
+if(sesion) pintarAuto();
 </script>
 </body>
 </html>

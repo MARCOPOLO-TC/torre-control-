@@ -1252,9 +1252,20 @@ async function cargarEventos(){
   const hoy = inicioHoy().toISOString();
   const d7 = new Date(Date.now() - 7 * 864e5).toISOString();
   const total = !marcaEv || evDia !== hoy || Date.now() - evTotal > RECARGA_TOTAL_MIN * 60000;
-  const filas = await api(total
-    ? `gps_eventos_v?select=*&registrado_en=gte.${encodeURIComponent(d7)}&or=(registrado_en.gte.${encodeURIComponent(hoy)},and(tipo.eq.NOVEDAD,validado_en.is.null))&order=registrado_en.desc&limit=2000`
-    : `gps_eventos_v?select=*&actualizado_en=gt.${encodeURIComponent(marcaEv)}&order=registrado_en.desc&limit=500`);
+  // Los reportes "Automático" (cada 5 min) no se cargan en esta lista; se ven en el recorrido del conductor y en el Excel.
+  const sinAuto = 'or=' + encodeURIComponent('(nota.is.null,nota.neq.Automático)');
+  let filas;
+  if(total){
+    // Novedades pendientes en consulta aparte, para que nunca queden fuera por el límite de filas
+    const [delDia, pend] = await Promise.all([
+      api(`gps_eventos_v?select=*&registrado_en=gte.${encodeURIComponent(hoy)}&${sinAuto}&order=registrado_en.desc&limit=2000`),
+      api(`gps_eventos_v?select=*&registrado_en=gte.${encodeURIComponent(d7)}&tipo=eq.NOVEDAD&validado_en=is.null&order=registrado_en.desc&limit=1000`)
+    ]);
+    const vistos = new Set(delDia.map(e => e.id));
+    filas = delDia.concat(pend.filter(e => !vistos.has(e.id))).sort((a, b) => new Date(b.registrado_en) - new Date(a.registrado_en));
+  } else {
+    filas = await api(`gps_eventos_v?select=*&actualizado_en=gt.${encodeURIComponent(marcaEv)}&${sinAuto}&order=registrado_en.desc&limit=500`);
+  }
   if(total){ eventos = filas; evTotal = Date.now(); evDia = hoy; }
   else {
     filas.forEach(f => { const i = eventos.findIndex(e => e.id === f.id); if(i >= 0) eventos[i] = f; else eventos.push(f); });
