@@ -78,10 +78,23 @@
   @keyframes pulso{50%{box-shadow:0 0 0 10px rgba(198,40,40,.25)}}
   .enVivo{display:inline-block;width:8px;height:8px;border-radius:50%;background:#8a96a5;margin-right:4px;vertical-align:middle}
   .enVivo.on{background:#4ade80}
+  /* Mis entregas */
+  .par{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px dashed var(--borde);cursor:pointer}
+  .par small{display:block;color:var(--suave);font-size:13px;margin-top:2px}
+  .par.ENTREGADO,.par.PARCIAL,.par.NO_ENTREGADO{opacity:.65}
+  .chipE{white-space:nowrap;font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:#eef0f3;color:var(--suave)}
+  .chipE.ENTREGADO{background:#e7f5ec;color:var(--verde)} .chipE.PARCIAL{background:#fff4dd;color:var(--ambar)} .chipE.NO_ENTREGADO{background:#fdecec;color:var(--rojo)}
+  .gEsts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:12px}
+  .gEst{margin:0;padding:12px 4px;font-size:14px;background:#fff;color:var(--texto);border:2px solid var(--borde)}
+  .gEst.sel[data-e=ENTREGADO]{border-color:var(--verde);background:#e7f5ec} .gEst.sel[data-e=PARCIAL]{border-color:var(--ambar);background:#fff4dd} .gEst.sel[data-e=NO_ENTREGADO]{border-color:var(--rojo);background:#fdecec}
+  select{width:100%;font-size:17px;padding:12px;border:1px solid var(--borde);border-radius:10px;background:#fff}
+  .btnFoto{display:block;text-align:center;margin-top:12px;padding:14px;border:2px dashed var(--borde);border-radius:12px;font-weight:600;color:var(--azul);cursor:pointer}
+  #gFotoPrev{max-width:100%;max-height:180px;border-radius:10px;margin-top:8px;display:block}
+  #mGest .caja{max-height:92vh;overflow:auto}
 </style>
 </head>
 <body>
-<header><div><b>INLOG · Torre de Control</b><br><small>Reporte del conductor · v4.2</small></div><small><span class="enVivo" id="enVivo" title="Alertas en vivo"></span><span id="hora"></span></small></header>
+<header><div><b>INLOG · Torre de Control</b><br><small>Reporte del conductor · v5</small></div><small><span class="enVivo" id="enVivo" title="Alertas en vivo"></span><span id="hora"></span></small></header>
 <main>
 
   <!-- LOGIN -->
@@ -128,6 +141,13 @@
       <div class="pendEnvio oculto" id="pendEnvio"></div>
       <div class="autoInfo" id="autoInfo">🛰️ Seguimiento automático cada 5 min · mantén esta pantalla abierta</div>
 
+      <div class="card oculto" id="cEntregas" style="margin-top:14px">
+        <div class="tit" id="entTit">📦 Mis entregas</div>
+        <div class="sub">Toca cada cliente para registrar la entrega.</div>
+        <div id="entLista"></div>
+        <div class="pendEnvio oculto" id="entPend"></div>
+      </div>
+
       <div class="card" style="margin-top:14px">
         <div class="tit">Otros reportes</div>
         <div class="sub">También cuentan como reporte a tiempo.</div>
@@ -163,6 +183,31 @@
     <div class="fila2">
       <button class="gris" id="mNo">Cancelar</button>
       <button class="verde" id="mSi">Enviar</button>
+    </div>
+  </div>
+</div>
+<!-- Gestión de una entrega -->
+<div class="modal oculto" id="mGest">
+  <div class="caja">
+    <div class="tit" id="gTit"></div>
+    <div class="sub" id="gDet"></div>
+    <div class="gEsts">
+      <button class="gEst" data-e="ENTREGADO">✅<br>Entregado</button>
+      <button class="gEst" data-e="PARCIAL">🟡<br>Parcial</button>
+      <button class="gEst" data-e="NO_ENTREGADO">❌<br>No entregado</button>
+    </div>
+    <div id="gMotWrap" class="oculto">
+      <label for="gMot">Motivo de no entrega (obligatorio)</label>
+      <select id="gMot"><option value="">— Elige el motivo —</option></select>
+    </div>
+    <label for="gCom">Comentario</label>
+    <textarea id="gCom" maxlength="300" style="min-height:70px" placeholder="Opcional"></textarea>
+    <label class="btnFoto" for="gFoto" id="gFotoLbl">📷 Tomar foto</label>
+    <input type="file" id="gFoto" accept="image/*" capture="environment" class="oculto">
+    <img id="gFotoPrev" class="oculto" alt="">
+    <div class="fila2">
+      <button class="gris" id="gCancel">Cancelar</button>
+      <button class="verde" id="gEnviar">Enviar</button>
     </div>
   </div>
 </div>
@@ -574,6 +619,168 @@ document.addEventListener('visibilitychange', () => { if(document.visibilityStat
 setInterval(() => { if(colaEv.length) vaciarColaEv(); }, 30000);
 setInterval(() => { $('hora').textContent = hhmm(new Date()); if(sesion) pintarRuta(); }, 15000);
 $('hora').textContent = hhmm(new Date());
+
+
+/* ---------- MIS ENTREGAS (guías cargadas por los ejecutivos para la placa de la ruta) ---------- */
+const MOTIVOS_NO = ['LOCAL CERRADO', 'CLIENTE NO PIDIÓ / PEDIDO NO SOLICITADO', 'CLIENTE SIN DINERO', 'DIRECCIÓN NO ENCONTRADA / MAL GEORREFERENCIA',
+  'PEDIDO DUPLICADO', 'ERROR EN LA DIGITACIÓN DEL PEDIDO', 'PRODUCTO NO ESTÁ EN STOCK', 'MERCANCÍA NO SOLICITADA',
+  'VENDEDOR NO HA VISITADO AL CLIENTE', 'OTROS'];
+const EST_TXT = { PENDIENTE:'Pendiente', ENTREGADO:'Entregado', PARCIAL:'Parcial', NO_ENTREGADO:'No entregado' };
+let paradas = store.get('tc_paradas', []), colaGest = store.get('tc_cola_gest', []), gSel = null, gEstado = null, gFoto = null;
+
+async function cargarParadas(){
+  if(!sesion || !ruta){ paradas = []; store.set('tc_paradas', paradas); pintarParadas(); return; }
+  try{
+    const r = await rpc('tc_cond_paradas', { p_codigo:sesion.codigo, p_pin:sesion.pin });
+    paradas = (r && r.guias) || [];
+    // lo que está en cola sin enviar se mantiene como gestionado en pantalla
+    colaGest.forEach(c => { const p = paradas.find(x => x.id === c.guia_id); if(p){ p.estado = c.estado; p.subestado = c.subestado; } });
+    store.set('tc_paradas', paradas);
+  }catch(e){ /* sin señal: se queda con la lista guardada */ }
+  pintarParadas();
+}
+function pintarParadas(){
+  const card = $('cEntregas'); if(!card) return;
+  card.classList.toggle('oculto', !ruta || !paradas.length);
+  if(!paradas.length) return;
+  const pend = paradas.filter(p => p.estado === 'PENDIENTE');
+  $('entTit').textContent = `📦 Mis entregas · ${pend.length} pendiente(s) de ${paradas.length}`;
+  const orden = paradas.slice().sort((a, b) => (a.estado !== 'PENDIENTE') - (b.estado !== 'PENDIENTE'));
+  $('entLista').innerHTML = orden.map(p => `<div class="par ${p.estado}" data-par="${p.id}">
+      <div><b>${escH(p.nombre_cliente)}</b><small>${escH(p.direccion)}${p.ruta_txt ? ' · ' + escH(p.ruta_txt) : ''}</small>
+        <small>Guía ${escH(p.guia)} · ${escH(p.contenido || '')}</small></div>
+      <span class="chipE ${p.estado}">${EST_TXT[p.estado]}${colaGest.some(c => c.guia_id === p.id) ? ' ⏳' : ''}</span></div>`).join('');
+  document.querySelectorAll('[data-par]').forEach(el => el.onclick = () => abrirGestion(+el.dataset.par));
+  const n = colaGest.length;
+  $('entPend').classList.toggle('oculto', !n);
+  $('entPend').textContent = n ? `📶 ${n} entrega(s) guardada(s) sin señal; se enviarán solas al recuperar datos.` : '';
+}
+
+function abrirGestion(id){
+  const p = paradas.find(x => x.id === id); if(!p) return;
+  gSel = p; gEstado = null; gFoto = null;
+  const nav = p.lat_dir != null ? `https://www.google.com/maps/dir/?api=1&destination=${p.lat_dir},${p.lng_dir}`
+    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(p.direccion + ' ' + (p.ruta_txt || '') + ' Ecuador')}`;
+  $('gTit').textContent = p.nombre_cliente;
+  $('gDet').innerHTML = `${escH(p.direccion)}${p.ruta_txt ? ' · ' + escH(p.ruta_txt) : ''}<br>Guía <b>${escH(p.guia)}</b> · ${escH(p.contenido || '')}<br>
+    <a href="${nav}" target="_blank">🧭 Cómo llegar</a>${p.telefono ? ` · <a href="tel:${escH(p.telefono)}">📞 Llamar</a>` : ''}
+    ${p.estado !== 'PENDIENTE' ? `<br><span style="color:var(--ambar)">Ya registrada como <b>${EST_TXT[p.estado]}</b>. Si te equivocaste, puedes corregirla.</span>` : ''}`;
+  document.querySelectorAll('.gEst').forEach(b => b.classList.remove('sel'));
+  $('gMotWrap').classList.add('oculto'); $('gMot').value = ''; $('gCom').value = '';
+  $('gFoto').value = ''; $('gFotoPrev').classList.add('oculto'); $('gFotoLbl').textContent = '📷 Tomar foto';
+  $('gEnviar').disabled = true;
+  $('mGest').classList.remove('oculto');
+}
+document.querySelectorAll('.gEst').forEach(b => b.onclick = () => {
+  gEstado = b.dataset.e;
+  document.querySelectorAll('.gEst').forEach(x => x.classList.toggle('sel', x === b));
+  $('gMotWrap').classList.toggle('oculto', gEstado !== 'NO_ENTREGADO');
+  $('gCom').placeholder = gEstado === 'PARCIAL' ? 'Obligatorio: ¿qué no se entregó?' : 'Opcional';
+  $('gEnviar').disabled = false;
+});
+$('gCancel').onclick = () => $('mGest').classList.add('oculto');
+$('gFoto').onchange = async () => {
+  const f = $('gFoto').files[0]; if(!f) return;
+  try{
+    gFoto = await comprimirFoto(f);
+    $('gFotoPrev').src = gFoto; $('gFotoPrev').classList.remove('oculto'); $('gFotoLbl').textContent = '📷 Cambiar foto';
+  }catch(e){ toast('No se pudo leer la foto'); }
+};
+function comprimirFoto(file){             // máx. 1280 px, JPG calidad 0.6 (≈150 KB)
+  return new Promise((res, rej) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas'); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url); res(cv.toDataURL('image/jpeg', 0.6));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(); };
+    img.src = url;
+  });
+}
+$('gEnviar').onclick = async () => {
+  if(!gSel || !gEstado) return;
+  const mot = $('gMot').value, com = $('gCom').value.trim();
+  if(gEstado === 'NO_ENTREGADO' && !mot){ toast('Elige el motivo'); return; }
+  if((gEstado === 'PARCIAL' || mot === 'OTROS') && !com){ $('gCom').focus(); toast('Escribe el detalle'); return; }
+  $('gEnviar').disabled = true;
+  toast('Obteniendo ubicación…', 15000);
+  const p = await posicionActual();
+  const item = {
+    guia_id:gSel.id, guia:gSel.guia, placa:gSel.placa, fecha:gSel.fecha, estado:gEstado,
+    subestado:gEstado === 'NO_ENTREGADO' ? mot : null, comentario:com || null,
+    lat:p ? p.coords.latitude : null, lng:p ? p.coords.longitude : null,
+    precision:p && p.coords.accuracy != null ? Math.round(p.coords.accuracy) : null,
+    ts:new Date().toISOString(), foto:gFoto, foto_url:null
+  };
+  colaGest = colaGest.filter(c => c.guia_id !== item.guia_id).concat(item);
+  gSel.estado = gEstado; gSel.subestado = item.subestado;
+  try{ store.set('tc_cola_gest', colaGest); }catch(e){}
+  store.set('tc_paradas', paradas);
+  $('mGest').classList.add('oculto');
+  pintarParadas();
+  delete rechazosGest[item.guia_id];
+  const ok = await vaciarColaGest();
+  if(rechazosGest[item.guia_id]) return;                       // ya se mostró el motivo del rechazo
+  if(ok && !item.sinFoto) toast(`✅ ${EST_TXT[item.estado]} registrado` + (p ? '' : ' (sin ubicación)'), 3500);
+  else if(!ok) toast('📶 Sin datos: se enviará al recuperar señal', 3500);
+};
+
+async function subirFoto(c){
+  const blob = await (await fetch(c.foto)).blob();
+  const ruta = `${c.placa}/${c.fecha}/${String(c.guia).replace(/[^A-Za-z0-9_-]/g, '_')}_${Date.parse(c.ts)}.jpg`;
+  const r = await fetch(`${SUPABASE_URL}/storage/v1/object/pod/${ruta}`, {
+    method:'POST', headers:{ apikey:SUPABASE_KEY, Authorization:`Bearer ${SUPABASE_KEY}`, 'Content-Type':'image/jpeg' }, body:blob
+  });
+  if(!r.ok){ const e = new Error('Foto rechazada: ' + (await r.text()).slice(0, 80)); e.rechazo = true; throw e; }
+  return `${SUPABASE_URL}/storage/v1/object/public/pod/${ruta}`;
+}
+let enviandoGest = false, rechazosGest = {};
+async function vaciarColaGest(){
+  if(enviandoGest || !colaGest.length || !sesion) return !colaGest.length;
+  enviandoGest = true;
+  try{
+    while(colaGest.length){
+      const c = colaGest[0];
+      try{
+        if(c.foto && !c.foto_url){
+          try{ c.foto_url = await subirFoto(c); }
+          catch(ef){ if(!ef.rechazo) throw ef; c.sinFoto = ef.message; }   // si la foto es rechazada, la entrega se guarda igual sin foto
+          c.foto = null; store.set('tc_cola_gest', colaGest);
+        }
+        await rpc('tc_cond_gestionar', { p_codigo:sesion.codigo, p_pin:sesion.pin, p_guia_id:c.guia_id, p_estado:c.estado,
+          p_subestado:c.subestado, p_comentario:c.comentario, p_lat:c.lat, p_lng:c.lng, p_precision:c.precision,
+          p_foto_url:c.foto_url, p_registrado_en:c.ts });
+        colaGest.shift();
+        if(c.sinFoto) toast('⚠️ Guía ' + c.guia + ' registrada SIN foto: ' + c.sinFoto.slice(0, 70), 7000);
+      }catch(e){
+        if(!e.rechazo) throw e;                                   // sin señal: se reintenta luego
+        colaGest.shift();                                         // la base la rechazó: no bloquea a las demás
+        const pp = paradas.find(x => x.id === c.guia_id); if(pp){ pp.estado = 'PENDIENTE'; pp.subestado = null; }
+        rechazosGest[c.guia_id] = e.message;
+        toast('❌ Guía ' + c.guia + ' NO registrada: ' + e.message.slice(0, 80), 8000);
+      }
+    }
+  }catch(e){ /* sin conexión */ }
+  try{ store.set('tc_cola_gest', colaGest); }catch(e){}
+  store.set('tc_paradas', paradas);
+  enviandoGest = false;
+  pintarParadas();
+  return !colaGest.length;
+}
+window.addEventListener('online', vaciarColaGest);
+setInterval(() => { if(colaGest.length) vaciarColaGest(); }, 30000);
+setInterval(() => { if(document.visibilityState === 'visible' && sesion && ruta) cargarParadas(); }, 120000);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && sesion){ vaciarColaGest().then(cargarParadas); } });
+
+$('gMot').innerHTML += MOTIVOS_NO.map(m => `<option>${m}</option>`).join('');
+// Enganches: al sincronizar la ruta o al iniciar / finalizar ruta se actualiza la lista de entregas
+const _sincronizarEstado = sincronizarEstado;
+sincronizarEstado = async function(){ await _sincronizarEstado(); cargarParadas(); };
+const _enviarEvento = enviarEvento;
+enviarEvento = async function(tipo, nota, placa){ await _enviarEvento(tipo, nota, placa); if(tipo === 'INICIO_RUTA' || tipo === 'FIN_RUTA') cargarParadas(); };
+pintarParadas(); vaciarColaGest();
 
 if(sesion) mostrarPanel();
 if(sesion) pintarAuto();
