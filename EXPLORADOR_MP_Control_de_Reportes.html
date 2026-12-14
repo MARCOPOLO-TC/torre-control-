@@ -704,6 +704,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
   .item:hover{background:#f6f9fd}
   .item.sel{background:#e8f1fb;box-shadow:inset 3px 0 0 var(--azul)}
   .item.vencido{background:#fff6f6}
+  .item.sinsenal{background:#fff6f6;box-shadow:inset 3px 0 0 var(--rojo)}
+  .item .ss{font-size:12px;font-weight:700;color:var(--rojo);margin-top:3px;animation:lat 1.2s infinite}
   .item.fin{opacity:.6}
   .dot{width:12px;height:12px;border-radius:50%;margin-top:4px;display:inline-block}
   .item .n{font-weight:600;font-size:14px}
@@ -863,6 +865,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
         <span><i class="dot" style="background:var(--verde);margin:0"></i>Al día</span>
         <span><i class="dot" style="background:var(--ambar);margin:0"></i>Toca reportar (tolerancia 15 min)</span>
         <span><i class="dot" style="background:var(--rojo);margin:0"></i>Vencido · llamar</span>
+        <span>📵 Sin señal: sin reportes hace más de 15 min · llamar</span>
       </div>
       <div class="regla">Día 06–22 h: cada 2 h · Noche 22–06 h: cada hora</div>
     </div>
@@ -994,6 +997,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 const SUPABASE_URL = 'https://cnzldoetdehaflihrswi.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNuemxkb2V0ZGVoYWZsaWhyc3dpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAwNjIwNDIsImV4cCI6MjA5NTYzODA0Mn0.FltL4aNuTr0vAJcHtROeY5QyBB3WRb8UjHwGyFD-B5E';
 const TOLERANCIA_MIN = 15;
+const SIN_SENAL_MIN = 15;          // la app envía un reporte automático cada 5 min: 15 min sin nada = 3 reportes perdidos
 const REFRESCO_S = 60;             // consulta solo cambios cada 60 s (o al presionar "Actualizar")
 const RECARGA_TOTAL_MIN = 10;      // recarga completa cada 10 min
 /* =========================== */
@@ -1085,14 +1089,16 @@ function pedirMonitorista(forzar){
 }
 
 /* ---------- Estado de cada conductor ---------- */
-let control = [], marcaCtl = null, ctlTotal = 0, seleccionado = null, marcadores = {}, primeraCarga = true, avisados = {};
+let control = [], marcaCtl = null, ctlTotal = 0, seleccionado = null, marcadores = {}, primeraCarga = true, avisados = {}, avisadosSS = {};
 function calcular(c){
-  if(c.fin_ruta){ c.est = 'fin'; return c; }
+  if(c.fin_ruta){ c.est = 'fin'; c.sinSenal = false; return c; }
   const base = [c.ultimo_reporte, c.ultimo_contacto, c.inicio_ruta].filter(Boolean).map(x => new Date(x)).sort((a,b) => b - a)[0];
   c.base = base; c.vence = venceDesde(base);
   c.limite = new Date(c.vence.getTime() + TOLERANCIA_MIN * 60000);
   const ahora = new Date();
   c.est = ahora < c.vence ? 'ok' : ahora <= c.limite ? 'toca' : 'vencido';
+  // SIN SEÑAL: en ruta, sin vencer todavía, y sin ningún reporte ni contacto en los últimos 15 min
+  c.sinSenal = c.est !== 'vencido' && (ahora - base) > SIN_SENAL_MIN * 60000;
   return c;
 }
 
@@ -1104,6 +1110,8 @@ async function cargarControl(){
   marcaCtl = maxTs(filas, 'cambio_en', marcaCtl);
   if(seleccionado && filas.some(f => f.conductor_id === seleccionado)) verDetalle(seleccionado, false);
 }
+
+function rango(c){ return c.est === 'vencido' ? 0 : c.sinSenal ? 0.5 : ORDEN[c.est]; }
 
 function visiblesHoy(){       // en ruta + finalizados hoy
   const hoy = inicioHoy();
@@ -1122,13 +1130,17 @@ function pintar(){
   const nuevosVenc = enRuta.filter(c => c.est === 'vencido' && avisados[c.conductor_id] !== +c.base);
   if(nuevosVenc.length && !primeraCarga) sonar(true);
   nuevosVenc.forEach(c => avisados[c.conductor_id] = +c.base);
+  // aviso sonoro una sola vez cuando un conductor queda SIN SEÑAL
+  const nuevosSS = enRuta.filter(c => c.sinSenal && avisadosSS[c.conductor_id] !== +c.base);
+  if(nuevosSS.length && !primeraCarga) sonar(true);
+  nuevosSS.forEach(c => avisadosSS[c.conductor_id] = +c.base);
 
   const q = $('buscar').value.trim().toLowerCase(), f = $('filtro').value;
   const lista = vis.filter(c => {
     if(q && !(`${c.nombre} ${c.placa} ${c.codigo}`.toLowerCase().includes(q))) return false;
     if(f === 'ruta') return c.est !== 'fin';
     return c.est === f;
-  }).sort((a, b) => ORDEN[a.est] - ORDEN[b.est] || (a.limite && b.limite ? a.limite - b.limite : 0) || a.nombre.localeCompare(b.nombre));
+  }).sort((a, b) => rango(a) - rango(b) || (a.limite && b.limite ? a.limite - b.limite : 0) || a.nombre.localeCompare(b.nombre));
 
   const ahora = new Date();
   $('lista').innerHTML = lista.length ? lista.map(c => {
@@ -1139,11 +1151,11 @@ function pintar(){
     else if(c.est === 'toca') der = `<b style="color:var(--ambar)">Toca reportar</b>vencía ${hhmm(c.vence)}`;
     else der = `<b style="color:var(--rojo)">VENCIDO</b>hace ${dur(ahora - c.limite)}`;
     const ll = c.ultima_llamada ? `<div class="ll">📞 ${hhmm(c.ultima_llamada)} ${esc(RESULT[c.ultima_llamada_resultado] || '')} · ${esc(c.ultima_llamada_operador || '')}</div>` : '';
-    return `<div class="item ${c.est} ${c.conductor_id === seleccionado ? 'sel' : ''}" data-id="${c.conductor_id}">
+    return `<div class="item ${c.est} ${c.sinSenal ? 'sinsenal' : ''} ${c.conductor_id === seleccionado ? 'sel' : ''}" data-id="${c.conductor_id}">
       <i class="dot" style="background:${COLOR[c.est]}"></i>
       <div><div class="n">${esc(c.nombre)}</div>
         <div class="s">${esc(c.placa || 'sin placa')} · último: ${c.ultimo_reporte ? hhmm(c.ultimo_reporte) + ' ' + t.ico + ' ' + esc(t.txt) : '—'}</div>
-        ${ll}${c.novedades_pendientes ? `<div class="ll" style="color:var(--rojo)">⚠️ ${c.novedades_pendientes} novedad(es) por atender</div>` : ''}
+        ${c.sinSenal ? `<div class="ss">📵 SIN SEÑAL · sin reportes hace ${dur(ahora - c.base)} · llamar</div>` : ''}${ll}${c.novedades_pendientes ? `<div class="ll" style="color:var(--rojo)">⚠️ ${c.novedades_pendientes} novedad(es) por atender</div>` : ''}
         ${c.est !== 'fin' ? `<button data-llamar="${c.conductor_id}">📞 Registrar llamada</button>` : ''}
       </div>
       <div class="t">${der}</div>
@@ -1159,7 +1171,7 @@ function pintar(){
   Object.keys(marcadores).forEach(id => { if(!conPos.has(+id)){ mapa.removeLayer(marcadores[id]); delete marcadores[id]; } });
   lista.filter(c => c.lat != null).forEach(c => {
     const icon = L.divIcon({ className:'', iconSize:[0,0],
-      html:`<div class="mk ${c.est} ${c.conductor_id === seleccionado ? 'sel' : ''}" style="color:${COLOR[c.est]}"><div class="tag">${esc(c.placa || c.nombre.split(' ')[0])}</div><div class="pin"></div></div>` });
+      html:`<div class="mk ${c.sinSenal ? 'vencido' : c.est} ${c.conductor_id === seleccionado ? 'sel' : ''}" style="color:${COLOR[c.sinSenal ? 'vencido' : c.est]}"><div class="tag">${esc(c.placa || c.nombre.split(' ')[0])}</div><div class="pin"></div></div>` });
     const pop = `<b>${esc(c.nombre)}</b><br>${esc(c.placa || '')}<br>Ubicación reportada ${hhmm(c.ubicacion_en)} (±${Math.round(c.precision_m || 0)} m)` +
       `<br><a href="https://www.google.com/maps?q=${c.lat},${c.lng}" target="_blank">Abrir en Google Maps</a>`;
     if(marcadores[c.conductor_id]) marcadores[c.conductor_id].setLatLng([c.lat, c.lng]).setIcon(icon).setPopupContent(pop);
@@ -1207,6 +1219,7 @@ async function verDetalle(id, ajustar){
     <div class="fila"><span>Placa</span><b>${esc(c.placa || '—')}</b></div>
     <div class="fila"><span>Inicio de ruta</span><b>${new Date(c.inicio_ruta).toLocaleString('es-EC',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}</b></div>
     <div class="fila"><span>Estado</span><b style="color:${COLOR[c.est]}">${{ok:'Al día',toca:'Toca reportar',vencido:'Vencido',fin:'Ruta finalizada'}[c.est]}</b></div>
+    ${c.sinSenal ? `<div class="fila"><span>Señal</span><b style="color:var(--rojo)">📵 Sin reportes hace ${dur(new Date() - c.base)}</b></div>` : ''}
     ${c.est !== 'fin' ? `<div class="fila"><span>Próximo vence</span><b>${hhmm(c.vence)}</b></div>` : ''}
     <div class="fila"><span>Reportes</span><b>${evs.filter(e => e.tipo !== 'INICIO_RUTA').length}</b></div>
     <div class="fila"><span>Reportes tardíos</span><b style="color:${tardes ? 'var(--rojo)' : 'inherit'}">${tardes}</b></div>
