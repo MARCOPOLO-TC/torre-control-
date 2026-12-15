@@ -964,7 +964,7 @@ svg.leaflet-image-layer.leaflet-interactive path {
 <div class="velo oculto" id="mXls">
   <div class="dlg">
     <h3>Exportar a Excel</h3>
-    <p class="nota">Hojas <b>Cumplimiento</b> (por conductor y ruta), <b>Reportes</b> y <b>Llamadas</b>. Hasta 31 días por descarga; sirve como corte mensual.</p>
+    <p class="nota">Hojas <b>Cumplimiento</b> (por conductor y ruta), <b>Reportes</b>, <b>Llamadas</b> y <b>Sin señal</b>. Hasta 31 días por descarga; sirve como corte mensual.</p>
     <div class="fechas">
       <label>Desde<input type="date" id="xDesde"></label>
       <label>Hasta<input type="date" id="xHasta"></label>
@@ -1410,6 +1410,12 @@ function generarExcel(evsTodos, llsTodas, desde, hasta, d1, d2){
   const enRango = ts => { const t = new Date(ts); return t >= desde && t < hasta; };
   const gm = (la, lo) => `https://www.google.com/maps?q=${la},${lo}`;
 
+  // Sin señal: igual que en la consola, más de SIN_SENAL_MIN sin ningún reporte ni contacto dentro de una ruta
+  const revisarSenal = (r, t, it) => {
+    if(t - r.ult > SIN_SENAL_MIN * 60000) r.cortes.push({ desde:r.ult, hasta:t, evAntes:r.ultEv, evDespues:it.ev || null });
+    r.ult = t; if(it.ev && it.ev.lat != null) r.ultEv = it.ev;
+  };
+
   // Cumplimiento: recorre por conductor sus reportes y contactos, ruta por ruta
   const porCond = {};
   evsTodos.forEach(e => (porCond[e.conductor_id] = porCond[e.conductor_id] || { info:e, items:[] }).items.push({ ts:e.registrado_en, ev:e }));
@@ -1421,8 +1427,8 @@ function generarExcel(evsTodos, llsTodas, desde, hasta, d1, d2){
     items.forEach(it => {
       const t = new Date(it.ts);
       if(it.ev && it.ev.tipo === 'INICIO_RUTA'){
-        if(r){ r.fin = t; rutas.push(r); }        // nueva ruta o cambio de vehículo cierra la anterior
-        r = { info, inicio:t, fin:null, base:t, reportes:0, tardios:0, maxAtraso:0, llamadas:0, contactos:0, sinRespuesta:0, novedades:0, notas:[] };
+        if(r){ revisarSenal(r, t, it); r.fin = t; rutas.push(r); }        // nueva ruta o cambio de vehículo cierra la anterior
+        r = { info, inicio:t, fin:null, base:t, reportes:0, tardios:0, maxAtraso:0, llamadas:0, contactos:0, sinRespuesta:0, novedades:0, notas:[], ult:t, ultEv:it.ev, cortes:[] };
         return;
       }
       if(!r) return;
@@ -1431,6 +1437,7 @@ function generarExcel(evsTodos, llsTodas, desde, hasta, d1, d2){
         const lim = new Date(venceDesde(r.base).getTime() + TOLERANCIA_MIN * 60000);
         if(t > lim){ r.tardios++; r.maxAtraso = Math.max(r.maxAtraso, Math.round((t - lim) / 60000)); if(it.ev) tardeEv.add(it.ev.id); }
         r.base = t;
+        revisarSenal(r, t, it);
       }
       if(it.ev){
         if(it.ev.tipo !== 'FIN_RUTA') r.reportes++;
@@ -1441,7 +1448,7 @@ function generarExcel(evsTodos, llsTodas, desde, hasta, d1, d2){
         if(it.ll.resultado === 'CONTACTADO' || it.ll.resultado === 'NOVEDAD') r.contactos++; else r.sinRespuesta++;
       }
     });
-    if(r) rutas.push(r);
+    if(r){ if(new Date() - r.ult > SIN_SENAL_MIN * 60000) r.cortes.push({ desde:r.ult, hasta:null, evAntes:r.ultEv, evDespues:null }); rutas.push(r); }
   });
   const rutasRango = rutas.filter(r => r.inicio >= desde && r.inicio < hasta)
     .sort((a, b) => a.inicio - b.inicio || String(a.info.nombre).localeCompare(String(b.info.nombre)));
@@ -1476,10 +1483,26 @@ function generarExcel(evsTodos, llsTodas, desde, hasta, d1, d2){
   const wsEv = hoja(filasEv, 'Sin reportes en el rango', [10,9,26,12,10,18,9,36,11,11,9,13,16,10,30]);
   evs.forEach((e, i) => { const ref = 'L' + (i + 2); if(e.lat != null && wsEv[ref]) wsEv[ref].l = { Target: gm(e.lat, e.lng) }; });
   const wsLl = hoja(filasLl, 'Sin llamadas en el rango', [10,9,26,12,10,16,40,18]);
+  const filasSS = [], linksSS = [];
+  rutasRango.forEach(r => r.cortes.forEach(k => {
+    const ev = k.evAntes, ev2 = k.evDespues;
+    filasSS.push({
+      'Fecha': fecha(k.desde), 'Conductor': r.info.nombre, 'Cédula': r.info.codigo, 'Placa': r.info.placa || '',
+      'Inicio de ruta': hora(r.inicio), 'Último reporte': hora(k.desde),
+      'Volvió a reportar': k.hasta ? fecha(k.hasta) + ' ' + hora(k.hasta) : 'SIN REPORTAR (en curso)',
+      'Minutos sin señal': Math.round(((k.hasta || new Date()) - k.desde) / 60000),
+      'Última ubicación': ev && ev.lat != null ? 'Ver en mapa' : 'Sin ubicación',
+      'Ubicación al volver': ev2 && ev2.lat != null ? 'Ver en mapa' : (k.hasta ? 'Sin ubicación' : '')
+    });
+    linksSS.push([ev && ev.lat != null ? gm(ev.lat, ev.lng) : null, ev2 && ev2.lat != null ? gm(ev2.lat, ev2.lng) : null]);
+  }));
+  const wsSS = hoja(filasSS, 'Sin cortes de señal en el rango', [10,26,12,10,12,13,22,12,15,17]);
+  linksSS.forEach(([a, b], i) => { if(a && wsSS['I' + (i + 2)]) wsSS['I' + (i + 2)].l = { Target:a }; if(b && wsSS['J' + (i + 2)]) wsSS['J' + (i + 2)].l = { Target:b }; });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, wsCum, 'Cumplimiento');
   XLSX.utils.book_append_sheet(wb, wsEv, 'Reportes');
   XLSX.utils.book_append_sheet(wb, wsLl, 'Llamadas');
+  XLSX.utils.book_append_sheet(wb, wsSS, 'Sin señal');
   XLSX.writeFile(wb, d1 === d2 ? `Control_Reportes_${d1}.xlsx` : `Control_Reportes_${d1}_a_${d2}.xlsx`);
   return { rutas:rutasRango.length, reportes:evs.length, llamadas:lls.length };
 }
